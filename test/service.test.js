@@ -60,12 +60,14 @@ describe('while locked', () => {
     assert.deepEqual(blocked(t), [], 'nothing is locked yet');
 
     t.fmmServer.parentLocks(30);
-    await until(() => blocked(t).length === 1, 'the iPad to be blocked');
+    // The blocker writes down what it blocked once UniFi has answered, a moment after UniFi shows it: wait for both, or a fast
+    // runner checks in between (it failed that way twice on 2026-12-09).
+    await until(() => blocked(t).length === 1 && t.store.blockedByUs.length === 1, 'the iPad to be blocked');
     assert.deepEqual(blocked(t), [IPAD]);
     assert.deepEqual(t.store.blockedByUs, [IPAD]);
 
     t.fmmServer.parentStarts(15);
-    await until(() => blocked(t).length === 0, 'the iPad to be let back');
+    await until(() => blocked(t).length === 0 && t.store.blockedByUs.length === 0, 'the iPad to be let back');
     assert.deepEqual(t.store.blockedByUs, []);
   });
 
