@@ -37,9 +37,14 @@ function show(el, visible) { el.hidden = !visible; }
 
 // -- Signing in ------------------------------------------------------------------------------------
 
+let onHub = false;
+// Set here rather than in the page, which names no address of anywhere else.
+$('conn-url').placeholder = ['https:', '', '192.168.1.1'].join('/');
+
 async function start() {
   const { data } = await api('GET', '/api/session');
-  if (data?.authenticated) await enter(); else leave();
+  onHub = Boolean(data?.hub);
+  if (data?.authenticated) await enter(); else leave(onHub ? t('sessionEnded') : undefined);
 }
 
 function leave(message) {
@@ -55,9 +60,76 @@ function leave(message) {
 async function enter() {
   show($('login'), false);
   show($('app'), true);
-  show($('signout'), true);
+  // On the Home Hub the Hub signs the parent in and out; there is nothing to sign out of here.
+  show($('signout'), !onHub);
+  await refreshConnection();
   await Promise.all([refreshStatus(true), refreshClients()]);
 }
+
+// -- The console -----------------------------------------------------------------------------------
+
+/** The fingerprint the console showed, waiting for the parent's yes. */
+let pendingFingerprint = null;
+
+async function refreshConnection() {
+  const result = await api('GET', '/api/connection');
+  if (!result.ok) return show($('connection'), false);
+  const c = result.data;
+  // Set with settings (run by hand): nothing to do here.
+  if (c.source !== 'page') return show($('connection'), false);
+
+  show($('connection'), true);
+  if (c.url) $('conn-url').value = c.url;
+  if (c.username) $('conn-user').value = c.username;
+  $('conn-kind').value = c.kind ?? 'unifi-os';
+  $('conn-pass').required = !c.hasPassword;
+  show($('conn-pass-kept'), Boolean(c.hasPassword));
+  show($('settings'), Boolean(c.configured));
+}
+
+async function connect(trustFingerprint) {
+  show($('conn-error'), false);
+  show($('conn-ok'), false);
+  $('conn-save').disabled = true;
+  $('conn-save').textContent = t('connChecking');
+
+  const result = await api('PUT', '/api/connection', {
+    url: $('conn-url').value,
+    username: $('conn-user').value,
+    password: $('conn-pass').value,
+    kind: $('conn-kind').value,
+    ...(trustFingerprint ? { trustFingerprint } : {}),
+  });
+
+  $('conn-save').disabled = false;
+  $('conn-save').textContent = t('connSave');
+  if (result.status === 401) return leave(t('sessionEnded'));
+
+  if (result.status === 409 && result.data?.needsTrust && result.data.fingerprint) {
+    pendingFingerprint = result.data.fingerprint;
+    $('conn-fingerprint').textContent = pendingFingerprint;
+    return show($('conn-trust'), true);
+  }
+
+  show($('conn-trust'), false);
+  pendingFingerprint = null;
+  if (!result.ok) {
+    $('conn-error').textContent = t('connFailed', { message: result.data?.error ?? '' });
+    return show($('conn-error'), true);
+  }
+
+  $('conn-pass').value = '';
+  $('conn-ok').textContent = t('connOk', { n: result.data.devices });
+  show($('conn-ok'), true);
+  await refreshConnection();
+  await Promise.all([refreshStatus(true), refreshClients()]);
+}
+
+$('connection').addEventListener('submit', (event) => {
+  event.preventDefault();
+  connect(null);
+});
+$('conn-trust-yes').addEventListener('click', () => { if (pendingFingerprint) connect(pendingFingerprint); });
 
 $('login-form').addEventListener('submit', async (event) => {
   event.preventDefault();

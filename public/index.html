@@ -28,6 +28,33 @@
     </section>
 
     <div id="app" hidden>
+      <form id="connection" class="card" autocomplete="off" hidden>
+        <h2 data-t="connTitle">Connect your UniFi console</h2>
+        <p class="hint" data-t="connIntro">Use a local UniFi account made only for this plugin, with the Administrator role for the Network application.</p>
+        <label for="conn-url" data-t="connUrl">Console address</label>
+        <input id="conn-url" name="url" type="url" required spellcheck="false">
+        <label for="conn-user" data-t="connUser">User name</label>
+        <input id="conn-user" name="username" type="text" required autocomplete="off" spellcheck="false">
+        <label for="conn-pass" data-t="connPass">Password</label>
+        <input id="conn-pass" name="password" type="password" autocomplete="new-password" spellcheck="false">
+        <p id="conn-pass-kept" class="hint" hidden data-t="connPassKept">Leave it empty to keep the password already saved.</p>
+        <label for="conn-kind" data-t="connKind">Kind of console</label>
+        <select id="conn-kind" name="kind">
+          <option value="unifi-os" data-t="kindOs">A UniFi console (Dream Machine, Cloud Gateway, Cloud Key)</option>
+          <option value="classic" data-t="kindClassic">A self-hosted Network Application (port 8443)</option>
+        </select>
+        <div id="conn-trust" class="trust" hidden>
+          <p data-t="trustText">Your console uses a certificate of its own. Check that this is its fingerprint (UniFi shows it under Settings → Control Plane → Console), then confirm it. Nothing has been sent to the console yet.</p>
+          <code id="conn-fingerprint"></code>
+          <button id="conn-trust-yes" type="button" class="primary" data-t="trustYes">Yes, this is my console</button>
+        </div>
+        <p id="conn-error" class="error" role="alert" hidden></p>
+        <p id="conn-ok" class="ok" role="status" hidden></p>
+        <div class="actions">
+          <button id="conn-save" type="submit" class="primary" data-t="connSave">Connect</button>
+        </div>
+      </form>
+
       <section class="card" aria-live="polite">
         <h2 data-t="statusTitle">Status</h2>
         <ul class="status">

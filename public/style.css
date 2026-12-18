@@ -122,3 +122,8 @@ button.link { background: none; border: 0; color: var(--accent); padding: 4px 8p
   .card { padding: 16px; }
   .tags { display: none; }
 }
+
+#connection label { display: block; margin-top: 0.75rem; font-weight: 600; }
+#connection input, #connection select { width: 100%; padding: 0.5rem; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--text); font: inherit; }
+.trust { margin-top: 1rem; padding: 0.75rem; border: 1px solid var(--warn); border-radius: 8px; }
+.trust code { display: block; margin: 0.5rem 0; overflow-wrap: anywhere; font-size: 0.85rem; }
