@@ -18,9 +18,12 @@ Set the value or the file, not both. A trailing newline in the file is ignored.
 
 | Variable | Default | |
 |---|---|---|
-| `UNIFI_URL` | *required* | Your console, e.g. `https://192.168.1.1`. Must be `https://` (your UniFi password is sent to it), except when it is on this same computer. Anything after the address is ignored. |
-| `UNIFI_USERNAME` | *required* | A local administrator made for this plugin. |
-| `UNIFI_PASSWORD` | *required* | Its password. |
+| `UNIFI_URL` | *required*¹ | Your console, e.g. `https://192.168.1.1`. Must be `https://` (your UniFi password is sent to it), except when it is on this same computer. Anything after the address is ignored. |
+| `UNIFI_USERNAME` | *required*¹ | A local administrator made for this plugin. |
+| `UNIFI_PASSWORD` | *required*¹ | Its password. |
+
+¹ On the Home Hub these may be left out: the console is then set up on the settings page. Give all three, or none.
+
 | `UNIFI_SITE` | `default` | The site's internal name (letters, digits, `-`, `_`). It is `default` unless you made more sites; it is the word in the address after `/site/` in the UniFi web app. |
 | `UNIFI_KIND` | `unifi-os` | `unifi-os` for a console (Dream Machine, Cloud Gateway, Cloud Key Gen 2+). `classic` for a self-hosted Network Application (usually port 8443). |
 | `UNIFI_TLS_FINGERPRINT` | | Accept only the certificate with this SHA-256 fingerprint. |
@@ -31,10 +34,13 @@ Set the value or the file, not both. A trailing newline in the file is ignored.
 
 | Variable | Default | |
 |---|---|---|
-| `ADMIN_TOKEN` | *required* | The password for the settings page. At least 16 characters, and not a few characters repeated. |
+| `ADMIN_TOKEN` | *required*² | The password for the settings page. At least 16 characters, and not a few characters repeated. |
+| `FMM_HUB_SECRET` | | Set by the Home Hub, never by hand. With it the Hub signs the parent in and the page accepts only what the Hub lets through. |
 | `PORT` | `8099` | |
 | `HOST` | `127.0.0.1` | An IP address to listen on. `127.0.0.1` is this computer only. `0.0.0.0` is your whole network; the Docker image sets this, because the container's own address is not reachable otherwise. |
 | `COOKIE_SECURE` | `false` | Mark the session cookie `Secure`. Set it when the page is served over https. |
+
+² Not on the Home Hub, which signs the parent in itself.
 
 ## Behaviour
 

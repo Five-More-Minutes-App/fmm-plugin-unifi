@@ -3,7 +3,7 @@
   "id": "unifi",
   "name": "UniFi Internet Blocker",
   "description": "Cuts the internet for the devices you choose on your UniFi network, such as an iPad or a games console, when Five More Minutes locks the computer. Lets them back online the moment time is given.",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "author": {
     "name": "Five More Minutes",
     "url": "https://github.com/five-more-minutes"

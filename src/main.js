@@ -15,6 +15,8 @@ import { Store } from './store.js';
 import { probeCertificate } from './transport.js';
 import { UniFi, UnifiError } from './unifi.js';
 import { createWeb } from './web.js';
+import { ConnectionStore, SwitchableUniFi } from './connection.js';
+import { createSetup } from './setup.js';
 
 const USAGE = `Five More Minutes - UniFi plugin
 
@@ -49,23 +51,35 @@ export async function main(argv = process.argv.slice(2), env = process.env, { ou
     return 2;
   }
 
-  const redact = redactor([config.fmm.apiKey, config.unifi.password, config.admin.token]);
+  const connections = new ConnectionStore(config.dataDir);
+  const saved = config.unifi ? null : connections.load();
+  const secrets = [config.fmm.apiKey, config.unifi?.password, config.admin.token, config.admin.hubSecret, saved?.password];
+  const redact = redactor(/** @type {import('./secret.js').Secret[]} */ (secrets.filter(Boolean)));
   const log = createLogger({ redact, write: out });
 
   const fmm = new FiveMoreMinutes({ url: config.fmm.url, apiKey: config.fmm.apiKey.reveal() });
-  const unifi = new UniFi({ ...config.unifi });
+  /** @param {import('./connection.js').Connection} c */
+  const make = (c) => new UniFi({ url: c.url, username: c.username, password: c.password, site: c.site, kind: c.kind, tls: c.fingerprint ? { fingerprint: c.fingerprint } : {} });
+  const configured = config.unifi ? new UniFi({ ...config.unifi }) : saved ? make(saved) : null;
   const store = new Store(config.dataDir);
 
-  if (argv.includes('--check')) return await check({ config, fmm, unifi, out });
-  if (argv.includes('--release')) return await release({ store, unifi, out });
-  return await serve({ config, fmm, unifi, store, log });
+  if (argv.includes('--check') || argv.includes('--release')) {
+    if (!configured) {
+      out('The UniFi console is not set up yet. Open the settings page and connect it.');
+      return 1;
+    }
+    const account = config.unifi ?? /** @type {import('./connection.js').Connection} */ (saved);
+    if (argv.includes('--check')) return await check({ config, account, fmm, unifi: configured, out });
+    return await release({ store, unifi: configured, out });
+  }
+  return await serve({ config, fmm, unifi: new SwitchableUniFi(configured), store, log, connections, make });
 }
 
 /**
  * Every step says what it found, and what to do if that is not good.
- * @param {{ config: import('./config.js').Config, fmm: FiveMoreMinutes, unifi: UniFi, out: (line: string) => void }} parts
+ * @param {{ config: import('./config.js').Config, account: { username: string, site: string }, fmm: FiveMoreMinutes, unifi: UniFi, out: (line: string) => void }} parts
  */
-async function check({ config, fmm, unifi, out }) {
+async function check({ config, account, fmm, unifi, out }) {
   let ok = true;
 
   try {
@@ -85,15 +99,15 @@ async function check({ config, fmm, unifi, out }) {
 
   try {
     await unifi.check();
-    out(`OK    UniFi: signed in as ${config.unifi.username}.`);
+    out(`OK    UniFi: signed in as ${account.username}.`);
     const clients = await unifi.clients();
-    out(`OK    UniFi: ${clients.length} devices known on site "${config.unifi.site}".`);
+    out(`OK    UniFi: ${clients.length} devices known on site "${account.site}".`);
   } catch (error) {
     ok = false;
     out(`FAIL  UniFi: ${error instanceof Error ? error.message : 'could not be checked.'}`);
 
     if (error instanceof UnifiError && error.kind === 'tls') {
-      const seen = error.fingerprint ?? await probeCertificate(new URL(config.unifi.url)).catch(() => null);
+      const seen = error.fingerprint ?? (config.unifi ? await probeCertificate(new URL(config.unifi.url)).catch(() => null) : null);
       if (seen) {
         out(`      The console's certificate has the fingerprint ${seen}`);
         out('      If you are sure that is your console, pin it: UNIFI_TLS_FINGERPRINT=' + seen);
@@ -130,25 +144,36 @@ async function release({ store, unifi, out }) {
   return failed === 0 ? 0 : 1;
 }
 
-/** @param {{ config: import('./config.js').Config, fmm: FiveMoreMinutes, unifi: UniFi, store: Store, log: ReturnType<typeof createLogger> }} parts */
-async function serve({ config, fmm, unifi, store, log }) {
+/** @param {{ config: import('./config.js').Config, fmm: FiveMoreMinutes, unifi: SwitchableUniFi, store: Store, log: ReturnType<typeof createLogger>,
+ *             connections: ConnectionStore, make: (c: import('./connection.js').Connection) => UniFi }} parts */
+async function serve({ config, fmm, unifi, store, log, connections, make }) {
   const blocker = new Blocker({
     fmm, unifi, store, log,
     failOpenSeconds: config.failOpenSeconds,
     reconcileSeconds: config.reconcileSeconds,
   });
 
+  const setup = createSetup({
+    unifi, connections, make, log,
+    fromSettings: config.unifi ? { url: config.unifi.url, username: config.unifi.username } : null,
+    probe: (url) => probeCertificate(url),
+    onConnected: () => blocker.reconcile(),
+  });
+
   const web = createWeb({
-    blocker, unifi, store, log,
+    blocker, unifi, store, log, setup,
     token: config.admin.token,
+    hubSecret: config.admin.hubSecret,
     cookieSecure: config.admin.cookieSecure,
     publicDir: new URL('../public/', import.meta.url),
     iconPath: new URL('../icon.png', import.meta.url),
   });
 
   const port = await web.listen(config.admin.port, config.admin.host);
-  log.info(`Settings page: http://${config.admin.host === '0.0.0.0' ? 'this-computer' : config.admin.host}:${port}`);
-  if (config.unifi.tls.insecure) log.warn('Certificate checking for UniFi is switched off (UNIFI_INSECURE_TLS). Pin the certificate instead: see the README.');
+  if (config.admin.hubSecret) log.info('Settings page: open it from the Home Hub (in the portal: Plugins → Home Hub → Open settings).');
+  else log.info(`Settings page: http://${config.admin.host === '0.0.0.0' ? 'this-computer' : config.admin.host}:${port}`);
+  if (!unifi.configured) log.info('The UniFi console is not set up yet: connect it on the settings page.');
+  if (config.unifi?.tls.insecure) log.warn('Certificate checking for UniFi is switched off (UNIFI_INSECURE_TLS). Pin the certificate instead: see the README.');
 
   await blocker.start();
 

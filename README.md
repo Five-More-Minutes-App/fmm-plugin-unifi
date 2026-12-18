@@ -38,7 +38,10 @@ of the code, each with a test:
 
 ## Install
 
-You need about ten minutes and a computer that is always on.
+There are two ways. **On the Home Hub** is the easy one: no files to edit and no commands after the Hub itself is
+installed. **Running it yourself** is for people who already run their own containers.
+
+Both start with the same step: a UniFi account for the plugin.
 
 ### 1. Make a UniFi account for it
 
@@ -53,6 +56,29 @@ you can see what it does and remove it without touching anything else.
 
 > The exact wording moves between UniFi versions. What matters is: a *local* account that can *manage
 > clients* on the *Network* application.
+
+## On the Home Hub (the easy way)
+
+You need the Five More Minutes **Home Hub** running at home (portal: **Plugins → Home Hub**, which shows how to install it on
+a Windows PC, a Synology NAS, a Raspberry Pi or anything with Docker). Then:
+
+1. **Make the UniFi account** (step 1 above).
+2. In the portal, open **Plugins → Find plugins → UniFi Internet Blocker → Add**, choose **On the Home Hub**, choose the
+   computer it follows, and press **Make the key**. The Hub starts the plugin within a minute. There is nothing to copy.
+3. Still in the portal, open **Plugins → Home Hub** and press **Open settings** next to your Hub. It opens the Hub's own page
+   on your home network and signs you in.
+4. Press **Settings** next to UniFi Internet Blocker, and connect your console: its address (usually
+   `https://192.168.1.1`), the user name and password from step 1, and **Connect**.
+5. Your console's certificate is its own, so the page shows its fingerprint and asks **Is this your console?** UniFi shows the
+   same fingerprint under **Settings → Control Plane → Console**. If they match, press **Yes, this is my console**.
+6. Tick the devices to block, choose when, and press **Save**. Done.
+
+The page is only on your home network, behind the Hub. The UniFi password is kept on the Hub, in the plugin's own storage,
+and never leaves your home.
+
+## Running it yourself
+
+You need about ten minutes and a computer that is always on, with Docker.
 
 ### 2. Make a key in Five More Minutes
 

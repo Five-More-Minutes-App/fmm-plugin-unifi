@@ -11,7 +11,7 @@ import { shortMac } from './mac.js';
 /**
  * @typedef {import('./fmm-client.js').FiveMoreMinutes} Fmm
  * @typedef {import('./fmm-client.js').State} State
- * @typedef {import('./unifi.js').UniFi} UniFi
+ * @typedef {Pick<import('./unifi.js').UniFi, 'blocked' | 'block' | 'unblock' | 'close'>} UniFi  what the blocker needs: the console, or the stand-in until it is set up
  * @typedef {import('./store.js').Store} Store
  * @typedef {{ info: (m: string) => void, warn: (m: string) => void, error: (m: string) => void }} Log
  */

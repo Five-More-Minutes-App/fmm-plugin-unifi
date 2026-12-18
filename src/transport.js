@@ -19,6 +19,75 @@ import net from 'node:net';
 import tls from 'node:tls';
 import { timingSafeEqual } from 'node:crypto';
 
+/**
+ * The proxy to go through, if one is set (the Home Hub sets one for every plugin: it is a plugin's only way out).
+ * Read on every call, so a test can set it.
+ * @param {string} host
+ * @returns {URL | null}
+ */
+export function proxyFor(host, env = process.env) {
+  const value = env.HTTPS_PROXY || env.https_proxy;
+  if (!value) return null;
+  const skip = (env.NO_PROXY || env.no_proxy || '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+  if (skip.includes('*') || skip.some((s) => host.toLowerCase() === s || host.toLowerCase().endsWith(s.startsWith('.') ? s : `.${s}`))) return null;
+  try {
+    const url = new URL(value);
+    return url.protocol === 'http:' ? url : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * A plain TCP connection to host:port, through the proxy with CONNECT when there is one. The TLS handshake happens on top
+ * of it, end to end with the console, so the proxy sees neither the certificate check nor anything sent afterwards.
+ * @param {string} host
+ * @param {number} port
+ * @param {number} timeoutMs
+ * @returns {Promise<net.Socket | null>} null when there is no proxy: tls.connect opens the connection itself
+ */
+export function tunnel(host, port, timeoutMs) {
+  const proxy = proxyFor(host);
+  if (!proxy) return Promise.resolve(null);
+
+  return new Promise((resolve, reject) => {
+    const socket = net.connect({ host: proxy.hostname, port: Number(proxy.port || 80) });
+    const target = net.isIPv6(host) ? `[${host}]:${port}` : `${host}:${port}`;
+    const timer = setTimeout(() => { socket.destroy(); reject(new TransportError('timeout', 'The UniFi console did not answer in time.')); }, timeoutMs);
+    let head = '';
+
+    /** @param {Error} cause */
+    const fail = (cause) => {
+      clearTimeout(timer);
+      socket.destroy();
+      reject(new TransportError('network', 'Could not reach the UniFi console through the Home Hub. Is LOCAL_DEVICE set to its address?', { cause }));
+    };
+
+    socket.once('error', fail);
+    socket.once('connect', () => socket.write(`CONNECT ${target} HTTP/1.1\r\nHost: ${target}\r\n\r\n`));
+    socket.on('data', function onData(chunk) {
+      head += chunk.toString('latin1');
+      const end = head.indexOf('\r\n\r\n');
+      if (end === -1) {
+        if (head.length > 8192) fail(new Error('The proxy answered with too much.'));
+        return;
+      }
+      socket.removeListener('data', onData);
+      clearTimeout(timer);
+      const status = Number(head.slice(9, 12));
+      if (status !== 200) {
+        socket.destroy();
+        reject(new TransportError('network', status === 403
+          ? 'The Home Hub did not let this plugin reach the UniFi console. Set LOCAL_DEVICE to the console\'s address.'
+          : `Could not reach the UniFi console through the Home Hub (the proxy answered ${status || 'something unexpected'}).`));
+        return;
+      }
+      socket.removeListener('error', fail);
+      resolve(socket);
+    });
+  });
+}
+
 export class TransportError extends Error {
   /**
    * @param {'network' | 'tls' | 'timeout' | 'too-large'} kind
@@ -106,10 +175,9 @@ function connectVerified(url, trust, timeoutMs) {
   const host = url.hostname.replace(/^\[|\]$/g, '');
   const pinned = trust.fingerprint ? trust.fingerprint.replace(/:/g, '').toLowerCase() : null;
 
-  return new Promise((resolve, reject) => {
+  return tunnel(host, Number(url.port || 443), timeoutMs).then((through) => new Promise((resolve, reject) => {
     const socket = tls.connect({
-      host,
-      port: Number(url.port || 443),
+      ...(through ? { socket: through } : { host, port: Number(url.port || 443) }),
       servername: net.isIP(host) ? undefined : host,
       // A pinned or insecure connection cannot be judged by the usual rules; the pin (below) is the judge.
       rejectUnauthorized: !(pinned || trust.insecure),
@@ -147,7 +215,7 @@ function connectVerified(url, trust, timeoutMs) {
       socket.removeAllListeners('error');
       resolve(socket);
     });
-  });
+  }));
 }
 
 /**
@@ -172,10 +240,9 @@ function sameFingerprint(seen, pinnedHex) {
 export function probeCertificate(url, timeoutMs = 5_000) {
   const host = url.hostname.replace(/^\[|\]$/g, '');
 
-  return new Promise((resolve, reject) => {
+  return tunnel(host, Number(url.port || 443), timeoutMs).then((through) => new Promise((resolve, reject) => {
     const socket = tls.connect({
-      host,
-      port: Number(url.port || 443),
+      ...(through ? { socket: through } : { host, port: Number(url.port || 443) }),
       servername: net.isIP(host) ? undefined : host,
       rejectUnauthorized: false,
       timeout: timeoutMs,
@@ -188,5 +255,5 @@ export function probeCertificate(url, timeoutMs = 5_000) {
     });
     socket.once('timeout', () => { socket.destroy(); reject(new TransportError('timeout', 'The UniFi console did not answer in time.')); });
     socket.once('error', (cause) => reject(new TransportError('network', 'Could not reach the UniFi console.', { cause })));
-  });
+  }));
 }

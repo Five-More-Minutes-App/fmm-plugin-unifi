@@ -3,7 +3,9 @@
 // The settings page: where a parent chooses which devices to block and when. It can change what is
 // blocked on your network, so it is treated as the sensitive thing it is.
 //
-//   - Nothing is reachable without the admin token. The token is checked in constant time, failed
+//   - On the Home Hub the Hub signs the parent in, and passes a secret only it knows (FMM_HUB_SECRET) with every request
+//     it lets through; anything without it is refused, and there is no admin token to sign in with.
+//   - Run by hand, nothing is reachable without the admin token. The token is checked in constant time, failed
 //     attempts are rate limited, and a good one earns a session cookie that page scripts cannot read
 //     (HttpOnly) and other sites cannot send (SameSite=Strict).
 //   - Anything that changes something must carry a header a web page on another site cannot add, and
@@ -40,11 +42,13 @@ const HEADERS = {
 };
 
 /**
- * @param {{ blocker: import('./service.js').Blocker, unifi: import('./unifi.js').UniFi, store: import('./store.js').Store,
- *           token: import('./secret.js').Secret, cookieSecure?: boolean, publicDir: URL | string, iconPath: URL | string,
+ * @param {{ blocker: import('./service.js').Blocker, unifi: { clients: () => Promise<import('./unifi.js').Client[]> }, store: import('./store.js').Store,
+ *           token: import('./secret.js').Secret | null, hubSecret?: import('./secret.js').Secret | null,
+ *           setup?: ReturnType<typeof import('./setup.js').createSetup> | null,
+ *           cookieSecure?: boolean, publicDir: URL | string, iconPath: URL | string,
  *           log: { info: (m: string) => void, warn: (m: string) => void }, now?: () => number }} options
  */
-export function createWeb({ blocker, unifi, store, token, cookieSecure = false, publicDir, iconPath, log, now = Date.now }) {
+export function createWeb({ blocker, unifi, store, token, hubSecret = null, setup = null, cookieSecure = false, publicDir, iconPath, log, now = Date.now }) {
   const dir = typeof publicDir === 'string' ? new URL(`file:///${publicDir.replace(/\\/g, '/')}/`) : publicDir;
 
   /** The only files that are ever served. Read once: nothing about a request can pick a different one. */
@@ -56,7 +60,8 @@ export function createWeb({ blocker, unifi, store, token, cookieSecure = false, 
     ['/icon.png', asset(iconPath, 'image/png')],
   ]);
 
-  const tokenHash = sha256(token.reveal());
+  const tokenHash = token ? sha256(token.reveal()) : null;
+  const hubHash = hubSecret ? sha256(hubSecret.reveal()) : null;
 
   /** @type {Map<string, number>} hash of the session id -> when it ends */
   const sessions = new Map();
@@ -104,7 +109,7 @@ export function createWeb({ blocker, unifi, store, token, cookieSecure = false, 
     // -- Reads that need nothing -------------------------------------------------------------
     if (path === '/api/session') {
       if (method !== 'GET') return methodNotAllowed(res, 'GET');
-      return send(res, 200, { authenticated: sessionOf(req) !== null });
+      return send(res, 200, { authenticated: sessionOf(req) !== null, hub: hubHash !== null });
     }
 
     // -- Everything else changes something or shows something, and has to be from this site --
@@ -115,6 +120,7 @@ export function createWeb({ blocker, unifi, store, token, cookieSecure = false, 
 
     if (path === '/api/login') {
       if (method !== 'POST') return methodNotAllowed(res, 'POST');
+      if (!tokenHash) return send(res, 404, { error: 'The Home Hub signs you in here.' });
       return await login(req, res);
     }
 
@@ -139,6 +145,17 @@ export function createWeb({ blocker, unifi, store, token, cookieSecure = false, 
         if (method !== 'PUT') return methodNotAllowed(res, 'PUT');
         return await settings(req, res);
 
+      case '/api/connection': {
+        if (!setup) return send(res, 404, { error: 'Not found.' });
+        if (method === 'GET') return send(res, 200, setup.describe());
+        if (method !== 'PUT') return methodNotAllowed(res, 'GET, PUT');
+        const body = await readJson(req, res);
+        if (body === undefined) return;
+        const result = await setup.connect(body);
+        if (result.status === 200) clientsCache = null;
+        return send(res, result.status, result.body);
+      }
+
       default:
         return send(res, 404, { error: 'Not found.' });
     }
@@ -160,7 +177,7 @@ export function createWeb({ blocker, unifi, store, token, cookieSecure = false, 
     if (body === undefined) return;
 
     const given = typeof body?.token === 'string' ? body.token.slice(0, 256) : '';
-    if (!timingSafeEqual(sha256(given), tokenHash)) {
+    if (!tokenHash || !timingSafeEqual(sha256(given), tokenHash)) {
       const entry = mine && mine.resetAt > at ? mine : { count: 0, resetAt: at + LOGIN_WINDOW_MS };
       entry.count += 1;
       failures.set(address, entry);
@@ -254,6 +271,12 @@ export function createWeb({ blocker, unifi, store, token, cookieSecure = false, 
    * @returns {string | null} the session's key, if there is a live session
    */
   function sessionOf(req) {
+    if (hubHash) {
+      // On the Hub: the Hub's secret on the request is the session. Nothing else on this network can add it.
+      const given = req.headers['x-fmm-hub'];
+      return typeof given === 'string' && given.length <= 256 && timingSafeEqual(sha256(given), hubHash) ? 'hub' : null;
+    }
+
     const value = /** @type {string | undefined} */ (req.headers.cookie)
       ?.split(';')
       .map((part) => part.trim())

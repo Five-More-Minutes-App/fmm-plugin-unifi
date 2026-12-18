@@ -24,8 +24,10 @@ export class ConfigError extends Error {
  * @typedef {object} Config
  * @property {{ url: string, apiKey: Secret }} fmm
  * @property {{ url: string, username: string, password: Secret, site: string, kind: 'unifi-os' | 'classic',
- *              tls: { fingerprint: string | null, ca: string | null, insecure: boolean } }} unifi
- * @property {{ token: Secret, port: number, host: string, cookieSecure: boolean }} admin
+ *              tls: { fingerprint: string | null, ca: string | null, insecure: boolean } } | null} unifi
+ *           null when the plugin runs on the Home Hub and the console is set up on the settings page instead
+ * @property {{ token: Secret | null, hubSecret: Secret | null, port: number, host: string, cookieSecure: boolean }} admin
+ *           on the Home Hub, hubSecret guards the settings page (the Hub signs the parent in) and there is no token
  * @property {string} dataDir
  * @property {number} failOpenSeconds
  * @property {number} reconcileSeconds
@@ -84,10 +86,19 @@ export function loadConfig(env = process.env, { readFile = (p) => readFileSync(p
     }
   }
 
+  // --- The Home Hub --------------------------------------------------------------------------
+  // On the Home Hub the Hub guards the settings page and passes this secret along with every request it lets through, and
+  // the console can be set up on the page. Run by hand, everything is set here as before.
+  const hubSecret = read('FMM_HUB_SECRET');
+  if (hubSecret !== undefined && hubSecret.length < 16) problems.push('FMM_HUB_SECRET is too short. The Home Hub sets it; do not set it by hand.');
+  const onHub = hubSecret !== undefined;
+
   // --- UniFi ---------------------------------------------------------------------------------
-  const unifiUrl = validateUnifiUrl(read('UNIFI_URL', { required: true }), problems);
-  const unifiUser = read('UNIFI_USERNAME', { required: true });
-  const unifiPass = read('UNIFI_PASSWORD', { required: true });
+  // On the Hub the console may be left to the settings page: all three, or none of them.
+  const unifiOnPage = onHub && !['UNIFI_URL', 'UNIFI_USERNAME', 'UNIFI_PASSWORD'].some((n) => clean(env[n]) || clean(env[`${n}_FILE`]));
+  const unifiUrl = validateUnifiUrl(read('UNIFI_URL', { required: !unifiOnPage }), problems);
+  const unifiUser = read('UNIFI_USERNAME', { required: !unifiOnPage });
+  const unifiPass = read('UNIFI_PASSWORD', { required: !unifiOnPage });
 
   const site = read('UNIFI_SITE', { fallback: 'default' }) ?? 'default';
   // The site name goes into a URL path, so it is held to what UniFi itself allows for one.
@@ -115,7 +126,7 @@ export function loadConfig(env = process.env, { readFile = (p) => readFileSync(p
   }
 
   // --- The admin page ------------------------------------------------------------------------
-  const adminToken = read('ADMIN_TOKEN', { required: true });
+  const adminToken = read('ADMIN_TOKEN', { required: !onHub });
   if (adminToken !== undefined) {
     if (adminToken.length < 16) problems.push('ADMIN_TOKEN is too short. Use at least 16 characters; 24 random ones is better.');
     else if (new Set(adminToken).size < 6) problems.push('ADMIN_TOKEN is too guessable. Use random characters.');
@@ -135,7 +146,7 @@ export function loadConfig(env = process.env, { readFile = (p) => readFileSync(p
 
   return Object.freeze({
     fmm: { url: /** @type {string} */ (fmmUrl), apiKey: new Secret(/** @type {string} */ (fmmKey)) },
-    unifi: {
+    unifi: unifiOnPage ? null : {
       url: /** @type {string} */ (unifiUrl),
       username: /** @type {string} */ (unifiUser),
       password: new Secret(/** @type {string} */ (unifiPass)),
@@ -143,7 +154,11 @@ export function loadConfig(env = process.env, { readFile = (p) => readFileSync(p
       kind: /** @type {'unifi-os' | 'classic'} */ (kind),
       tls: { fingerprint, ca, insecure },
     },
-    admin: { token: new Secret(/** @type {string} */ (adminToken)), port, host, cookieSecure },
+    admin: {
+      token: adminToken === undefined ? null : new Secret(adminToken),
+      hubSecret: hubSecret === undefined ? null : new Secret(hubSecret),
+      port, host, cookieSecure,
+    },
     dataDir,
     failOpenSeconds,
     reconcileSeconds,
@@ -169,7 +184,7 @@ function clean(value) {
  * @param {string | undefined} value
  * @param {string[]} problems
  */
-function validateUnifiUrl(value, problems) {
+export function validateUnifiUrl(value, problems) {
   if (value === undefined) return undefined;
 
   let url;
